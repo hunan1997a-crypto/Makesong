@@ -15,6 +15,8 @@ class MainActivity : Activity() {
     private val volume = floatArrayOf(0.8f, 0.6f)   // 0 = drum, 1 = melody
     private val pan = floatArrayOf(0.5f, 0.5f)      // 0 = left, 1 = right
     @Volatile private var playing = false
+    @Volatile private var bpm = 100
+    private val pattern = Array(3) { BooleanArray(8) }   // kick, snare, hi-hat
     private var worker: Thread? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,6 +35,21 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar) {}
             })
         })
+        pattern[0][0] = true; pattern[0][4] = true
+        pattern[1][2] = true; pattern[1][6] = true
+        listOf("Kick", "Snare", "Hi-hat").forEachIndexed { r, name ->
+            label(name)
+            val row = LinearLayout(this)
+            for (c in 0 until 8) row.addView(ToggleButton(this).apply {
+                textOn = "●"; textOff = "${c + 1}"
+                isChecked = pattern[r][c]
+                text = if (isChecked) textOn else textOff
+                minWidth = 0; minimumWidth = 0; setPadding(0, 0, 0, 0)
+                setOnCheckedChangeListener { _, on -> pattern[r][c] = on }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            root.addView(row)
+        }
+        label("Speed"); slider((bpm - 60) / 120f) { bpm = 60 + (it * 120).toInt() }
         listOf("Drum", "Melody").forEachIndexed { i, name ->
             label("$name - Volume"); slider(volume[i]) { volume[i] = it }
             label("$name - Pan (L / R)"); slider(pan[i]) { pan[i] = it }
@@ -55,16 +72,19 @@ class MainActivity : Activity() {
                 .setAudioFormat(format).setBufferSizeInBytes(size * 2).build()
             out.play()
             val notes = doubleArrayOf(261.6, 329.6, 392.0, 329.6, 440.0, 392.0, 329.6, 293.7)
-            val step = rate * 3 / 10          // one beat = 0.3 s
             val buf = ShortArray(1024)
-            var n = 0L
+            var n = 0L        // samples into the current step
+            var beat = 0
             while (playing) {
                 for (f in 0 until buf.size / 2) {
-                    val beat = (n / step).toInt()
-                    val t = (n % step).toDouble() / rate
-                    // drum: kick on even beats, snare on odd beats
-                    val drum = if (beat % 2 == 0) sin(2 * PI * 60 * t) * exp(-t * 18)
-                               else (Random.nextDouble() * 2 - 1) * exp(-t * 30) * 0.5
+                    if (n >= rate * 30 / bpm) { n = 0; beat++ }
+                    val t = n.toDouble() / rate
+                    val c = beat % 8
+                    val noise = Random.nextDouble() * 2 - 1
+                    var drum = 0.0
+                    if (pattern[0][c]) drum += sin(2 * PI * 60 * t) * exp(-t * 18)
+                    if (pattern[1][c]) drum += noise * exp(-t * 30) * 0.5
+                    if (pattern[2][c]) drum += noise * exp(-t * 120) * 0.3
                     val melody = sin(2 * PI * notes[beat % notes.size] * t) * exp(-t * 6) * min(1.0, t * 200)
                     var left = 0.0
                     var right = 0.0
